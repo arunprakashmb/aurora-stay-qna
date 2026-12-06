@@ -215,7 +215,7 @@ def _generate_candidate(
         top_p=top_p,
         max_tokens=max_tokens,
         api_key=os.environ["OPENAI_API_KEY"],
-        base_url=os.environ["OPENAI_API_BASE"],
+        base_url=os.environ.get("OPENAI_API_BASE") or os.environ["OPENAI_BASE_URL"],
         timeout=60,
         max_retries=2,
     )
