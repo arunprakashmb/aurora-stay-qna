@@ -174,18 +174,18 @@ if last_response is not None:
         )
         if feedback:
             st.write(f"{feedback} Thanks for your feedback.")
-    elif "room" in submitted_query.lower():
-        st.warning(
-            "I’d be happy to help with room policies. Which property are you asking about, "
-            "and would you like to know about room types, occupancy limits, "
-            "check-in/check-out, or something else?"
-        )
+    elif result.get("routing") == "OUT OF SCOPE":
+        st.info(result["answer"])
     else:
-        st.warning(
-            "I’d like to make sure you receive accurate policy information. "
-            "Please share the property name and a little more detail about what you’d like to know. "
-            "The property team can also help confirm the details."
-        )
+        low_score = isinstance(score, (int, float)) and not isinstance(score, bool) and 0 <= score < 0.75
+        st.subheader("Manual Lookup (score < 75%)" if low_score else "Manual Lookup")
+        if result.get("routing") == "MANUAL LOOKUP" and result.get("answer"):
+            st.warning(result["answer"])
+        else:
+            st.warning(
+                "I couldn’t verify an answer you can rely on. "
+                "Please check the relevant policy manually or escalate to the back-office helpdesk."
+            )
 
     if submitted_response_type == "Answer + Relevant Chunks":
         st.subheader("Relevant Chunks")
