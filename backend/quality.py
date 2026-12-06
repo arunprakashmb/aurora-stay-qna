@@ -126,7 +126,7 @@ def score_candidate(query, answer, retrieved_chunks, reference_context, judge=No
                 return OpenAIModel(
                     model=os.environ.get("EVAL_MODEL", "gpt-4o"),
                     api_key=os.environ["OPENAI_API_KEY"],
-                    base_url=os.environ["OPENAI_API_BASE"], temperature=0,
+                    base_url=os.environ.get("OPENAI_API_BASE") or os.environ["OPENAI_BASE_URL"], temperature=0,
                 )
             # A separate judge/model instance per metric avoids shared request state.
             metrics = make_metrics(None, labeled=False, model_factory=new_judge)
