@@ -47,6 +47,48 @@ def _query_term_weights(query):
     return weights
 
 
+def _cancellation_evidence_order(query, terms, documents):
+    """Prioritize booking-policy passages that answer the cancellation question."""
+    if "cancel" not in terms:
+        return {}
+
+    text = query.lower()
+    rate_labels = {
+        "flexible": "rate plan: flexible;",
+        "advance purchase": "rate plan: advance purchase;",
+        "member": "rate plan: member or promotional;",
+        "promotional": "rate plan: member or promotional;",
+        "group": "rate plan: group or negotiated;",
+        "negotiated": "rate plan: group or negotiated;",
+    }
+    requested_rates = {
+        label for name, label in rate_labels.items()
+        if re.search(rf"\b{re.escape(name)}\b", text)
+    }
+    asks_about_agency = bool(re.search(r"\b(?:travel agency|third[- ]party|ota)\b", text))
+    general_question = not requested_rates and not asks_about_agency
+    priorities = {}
+    for doc in documents:
+        source = Path(doc.metadata.get("source", "")).name
+        if source != "aurorastay_booking_terms_and_cancellation_policy.pdf":
+            continue
+        section = doc.metadata.get("section", "")
+        content = doc.page_content.lower()
+        if section == "Guest-facing summary" and general_question:
+            priorities[id(doc)] = 4
+        elif section == "2. Rate plan rules":
+            if content.startswith("for reservations made through an online travel agency"):
+                if asks_about_agency or general_question:
+                    priorities[id(doc)] = 4 if asks_about_agency else 2
+            elif any(content.startswith(rate) for rate in requested_rates):
+                priorities[id(doc)] = 3
+            elif general_question and content.startswith("rate plan: flexible;"):
+                priorities[id(doc)] = 3
+            elif general_question and content.startswith("rate plan: advance purchase;"):
+                priorities[id(doc)] = 1
+    return priorities
+
+
 def retrieve(query: str, k: int = 2, vectorstore=None) -> list[str]:
     if vectorstore is None:
         raise ValueError("Pass an initialized vectorstore to retrieve().")
@@ -86,6 +128,7 @@ def retrieve(query: str, k: int = 2, vectorstore=None) -> list[str]:
         if "flexible" in query.lower() and "advance purchase" in content and "flexible" not in content:
             lexical_scores[index] *= 0.25
     maximum_lexical = max(lexical_scores, default=0) or 1
+    cancellation_priority = _cancellation_evidence_order(query, term_weights, dense)
 
     ranked = []
     for index, doc in enumerate(dense):
@@ -93,11 +136,13 @@ def retrieve(query: str, k: int = 2, vectorstore=None) -> list[str]:
         if query_codes and codes and not codes.intersection(query_codes):
             continue
         property_match = bool(query_codes.intersection(codes))
-        if not property_match and lexical_scores[index] < 0.20 * maximum_lexical:
+        if (not property_match and id(doc) not in cancellation_priority
+                and lexical_scores[index] < 0.20 * maximum_lexical):
             continue  # Do not pad top-k with weak boilerplate matches.
         fused_score = 0.85 * lexical_scores[index] / maximum_lexical + 0.15 * 60 / (60 + index + 1)
         ranked.append((property_match, fused_score, doc))
-    ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    ranked.sort(key=lambda item: (item[0], cancellation_priority.get(id(item[2]), 0), item[1]),
+                reverse=True)
 
     # Preserve the controlling approval/exception clause for cancellation refunds.
     # Use source text, never expected answers, to find this independent evidence.
@@ -155,7 +200,11 @@ You are an internal hotel policy assistant supporting AuroraStay staff.
    numbers supplied below. End with a short Sources list mapping the cited
    numbers to their source PDF filename and section when present in metadata.
    Do not invent page numbers or expose full local filesystem paths.
-8. Lead with a direct answer. Use plain language, short paragraphs or bullets,
+8. For a general cancellation-policy question, explain the Flexible and Advance
+   Purchase rules separately when supported. Include the Flexible deadline and late
+   charge, the effect of the booking confirmation, and travel-agency guidance when
+   the evidence supports them. For a named rate plan, lead with that plan's terms.
+9. Lead with a direct answer. Use plain language, short paragraphs or bullets,
    and only details needed to answer the question. Do not imply that you have
    verified live availability, approved a refund, or performed a transaction.
 """.strip()
