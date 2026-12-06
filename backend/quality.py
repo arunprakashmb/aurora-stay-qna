@@ -15,9 +15,8 @@ WEIGHTS = {"Faithfulness": 0.35, "Contextual Recall": 0.25,
 AUTO_THRESHOLD = 0.75
 AUTO_RATE_TARGET = 0.50
 MANUAL_MESSAGE = (
-    "I’d like to make sure you receive accurate policy information. "
-    "Please share the property name and a little more detail about what you’d like to know. "
-    "The property team can also help confirm the details."
+    "I couldn’t verify an answer you can rely on. "
+    "Please check the relevant policy manually or escalate to the back-office helpdesk."
 )
 
 
@@ -44,6 +43,8 @@ def route_scores(scores, errors=None):
 
 def summarize_decisions(decisions):
     decisions = list(decisions)
+    total_queries = len(decisions)
+    decisions = [decision for decision in decisions if decision.get("routing") != "OUT OF SCOPE"]
     total = len(decisions)
     # Failed metrics count as zero; failed requests stay in the denominator.
     means = {name: sum(float(d.get("scores", {}).get(name)) if valid_score(d.get("scores", {}).get(name)) else 0 for d in decisions) / total
@@ -51,7 +52,8 @@ def summarize_decisions(decisions):
     auto = sum(d.get("routing") == "AUTO ANSWER" for d in decisions)
     rate = auto / total if total else None
     passes = {name: value is not None and value >= THRESHOLDS[name] for name, value in means.items()}
-    return {"total_queries": total, "auto_answered": auto, "manual_lookup": total - auto,
+    return {"total_queries": total_queries, "auto_answered": auto, "manual_lookup": total - auto,
+            "out_of_scope": total_queries - total,
             "queries_confidently_answered": rate, "mean_scores": means,
             "metric_targets_met": passes,
             "metric_pass_rates": {name: sum(valid_score(d.get("scores", {}).get(name)) and d["scores"][name] >= threshold for d in decisions) / total if total else None for name, threshold in THRESHOLDS.items()},
